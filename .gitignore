@@ -1,0 +1,33 @@
+
+# Build files
+build/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+
+# Compiled files
+*.exe
+*.o
+*.obj
+*.dll
+*.so
+*.a
+*.lib
+
+# IDE files
+.vscode/
+.idea/
+
+# Temporary extracted documents
+temp/
+tmp/
+*.tmp
+
+# Logs
+*.log
+
+# OS files
+Thumbs.db
+.DS_Store
