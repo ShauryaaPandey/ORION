@@ -1,0 +1,32 @@
+#include "Ranker.h"
+#include "Tokenizer.h"
+
+#include <cmath>
+#include <algorithm>
+
+Ranker::Ranker(
+    const InvertedIndex& indexRef,
+    const std::vector<Document>& docs)
+    : index(indexRef), documents(docs) {}
+
+double Ranker::termFrequency(
+    const std::string& term,
+    const Document& document) const {
+
+    std::vector<std::string> tokens =
+        Tokenizer::tokenize(document.content);
+
+    if (tokens.empty()) {
+        return 0.0;
+    }
+
+    int count = 0;
+
+    for (const auto& token : tokens) {
+        if (token == term) {
+            ++count;
+        }
+    }
+
+    return static_cast<double>(count) / tokens.size();
+}
