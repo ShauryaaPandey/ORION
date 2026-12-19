@@ -30,3 +30,22 @@ double Ranker::termFrequency(
 
     return static_cast<double>(count) / tokens.size();
 }
+
+double Ranker::inverseDocumentFrequency(
+    const std::string& term) const {
+
+    const auto* postings = index.getPostings(term);
+
+    if (!postings || documents.empty()) {
+        return 0.0;
+    }
+
+    double totalDocuments =
+        static_cast<double>(documents.size());
+
+    double matchingDocuments =
+        static_cast<double>(postings->size());
+
+    return std::log(
+        1.0 + totalDocuments / matchingDocuments);
+}
