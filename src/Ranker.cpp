@@ -49,3 +49,29 @@ double Ranker::inverseDocumentFrequency(
     return std::log(
         1.0 + totalDocuments / matchingDocuments);
 }
+
+double Ranker::calculateTFIDF(
+    const std::string& term,
+    const Document& document) const {
+
+    std::string normalized = Tokenizer::normalize(term);
+
+    return termFrequency(normalized, document) *
+           inverseDocumentFrequency(normalized);
+}
+
+double Ranker::calculateScore(
+    const std::string& query,
+    const Document& document) const {
+
+    std::vector<std::string> terms =
+        Tokenizer::tokenize(query);
+
+    double score = 0.0;
+
+    for (const auto& term : terms) {
+        score += calculateTFIDF(term, document);
+    }
+
+    return score;
+}
