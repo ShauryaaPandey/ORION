@@ -1,8 +1,12 @@
+
 #include "QueryProcessor.h"
 #include "Tokenizer.h"
 
 #include <algorithm>
 #include <sstream>
+#include <string>
+#include <vector>
+#include <cctype>
 
 static std::vector<int> intersection(
     const std::vector<int>& a,
@@ -26,13 +30,15 @@ static std::vector<int> unionLists(
     std::vector<int> result = a;
 
     for (int id : b) {
-        if (std::find(result.begin(), result.end(), id) ==
-            result.end()) {
+        if (std::find(result.begin(), result.end(), id)
+            == result.end()) {
+
             result.push_back(id);
         }
     }
 
     std::sort(result.begin(), result.end());
+
     return result;
 }
 
@@ -43,12 +49,15 @@ std::vector<int> QueryProcessor::process(
     std::istringstream stream(query);
     std::string token;
 
-    std::vector<int> result;
-    bool firstTerm = true;
-    bool useOr = false;
-    bool pendingOperator = false;
+    std::vector<int> finalResult;
+    std::vector<int> currentAndGroup;
+
+    bool firstTermInGroup = true;
+    bool expectingTerm = true;
+    bool hasTerm = false;
 
     while (stream >> token) {
+
         std::string upper = token;
 
         std::transform(
@@ -56,38 +65,70 @@ std::vector<int> QueryProcessor::process(
             upper.begin(),
             [](unsigned char c) {
                 return static_cast<char>(std::toupper(c));
-            });
+            }
+        );
 
         if (upper == "AND") {
-            useOr = false;
-            pendingOperator = true;
+
+            if (expectingTerm || firstTermInGroup) {
+                return {};
+            }
+
+            expectingTerm = true;
             continue;
         }
 
         if (upper == "OR") {
-            useOr = true;
-            pendingOperator = true;
+
+            if (expectingTerm || firstTermInGroup) {
+                return {};
+            }
+
+            finalResult = unionLists(
+                finalResult,
+                currentAndGroup
+            );
+
+            currentAndGroup.clear();
+
+            firstTermInGroup = true;
+            expectingTerm = true;
+
             continue;
+        }
+
+        if (!expectingTerm) {
+            return {};
         }
 
         std::vector<int> current =
             index.searchWord(token);
 
-        if (firstTerm) {
-            result = current;
-            firstTerm = false;
-        } else if (useOr) {
-            result = unionLists(result, current);
+        if (firstTermInGroup) {
+
+            currentAndGroup = current;
+            firstTermInGroup = false;
+
         } else {
-            result = intersection(result, current);
+
+            currentAndGroup = intersection(
+                currentAndGroup,
+                current
+            );
         }
 
-        pendingOperator = false;
+        expectingTerm = false;
+        hasTerm = true;
     }
 
-    if (firstTerm || pendingOperator) {
+    if (!hasTerm || expectingTerm) {
         return {};
     }
 
-    return result;
+    finalResult = unionLists(
+        finalResult,
+        currentAndGroup
+    );
+
+    return finalResult;
 }
