@@ -1,10 +1,12 @@
+
 #include "DocumentLoader.h"
 #include "Tokenizer.h"
+#include "TextExtractor.h"
 
 #include <filesystem>
-#include <fstream>
-#include <sstream>
 #include <algorithm>
+#include <cctype>
+#include <system_error>
 
 namespace fs = std::filesystem;
 
@@ -13,58 +15,95 @@ std::vector<Document> DocumentLoader::loadDirectory(
 
     std::vector<Document> documents;
 
-    if (!fs::exists(directoryPath) || !fs::is_directory(directoryPath)) {
+    std::error_code ec;
+    fs::path root(directoryPath);
+
+    if (!fs::exists(root, ec) || ec ||
+        !fs::is_directory(root, ec) || ec) {
         return documents;
     }
 
     int nextId = 1;
 
-    for (const auto& entry : fs::recursive_directory_iterator(
-             directoryPath, fs::directory_options::skip_permission_denied)) {
+    fs::recursive_directory_iterator it(
+        root,
+        fs::directory_options::skip_permission_denied,
+        ec
+    );
 
-        if (!entry.is_regular_file()) {
+    fs::recursive_directory_iterator end;
+
+    while (it != end) {
+
+        if (ec) {
+            ec.clear();
+            it.increment(ec);
             continue;
         }
 
-        std::string extension =
-            entry.path().extension().string();
+        const fs::directory_entry& entry = *it;
+        std::error_code entryError;
 
-        std::transform(
-            extension.begin(), extension.end(),
-            extension.begin(),
-            [](unsigned char c) {
-                return static_cast<char>(std::tolower(c));
-            });
+        if (entry.is_regular_file(entryError) && !entryError) {
 
-        if (extension != ".txt" &&
-            extension != ".cpp" &&
-            extension != ".h" &&
-            extension != ".hpp" &&
-            extension != ".c" &&
-            extension != ".cc" &&
-            extension != ".md") {
-            continue;
+            std::string extension =
+                entry.path().extension().string();
+
+            std::transform(
+                extension.begin(), extension.end(),
+                extension.begin(),
+                [](unsigned char c) {
+                    return static_cast<char>(std::tolower(c));
+                }
+            );
+
+            bool supported =
+                extension == ".txt" ||
+                extension == ".cpp" ||
+                extension == ".h" ||
+                extension == ".hpp" ||
+                extension == ".c" ||
+                extension == ".cc" ||
+                extension == ".md" ||
+                extension == ".pdf" ||
+                extension == ".doc" ||
+                extension == ".docx";
+
+            if (supported) {
+
+                std::string content =
+                    TextExtractor::extract(
+                        entry.path().string()
+                    );
+
+                if (!content.empty()) {
+
+                    Document document;
+
+                    document.id = nextId++;
+                    document.fileName =
+                        entry.path().filename().string();
+
+                    document.filePath =
+                        fs::absolute(entry.path(), entryError).string();
+
+                    if (entryError) {
+                        document.filePath =
+                            entry.path().string();
+                    }
+
+                    document.extension = extension;
+                    document.content = content;
+
+                    document.wordCount =
+                        Tokenizer::tokenize(content).size();
+
+                    documents.push_back(document);
+                }
+            }
         }
 
-        std::ifstream file(entry.path(), std::ios::binary);
-
-        if (!file) {
-            continue;
-        }
-
-        std::ostringstream buffer;
-        buffer << file.rdbuf();
-
-        Document document;
-        document.id = nextId++;
-        document.fileName = entry.path().filename().string();
-        document.filePath = fs::absolute(entry.path()).string();
-        document.extension = extension;
-        document.content = buffer.str();
-        document.wordCount =
-            Tokenizer::tokenize(document.content).size();
-
-        documents.push_back(document);
+        it.increment(ec);
     }
 
     return documents;
