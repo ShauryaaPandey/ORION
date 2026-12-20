@@ -1,251 +1,152 @@
 #include "SearchEngine.h"
-#include "DocumentLoader.h"
-#include "MaxHeap.h"
-#include "PhraseMatcher.h"
+
 #include "QueryProcessor.h"
+#include "PhraseMatcher.h"
+#include "Ranker.h"
+#include "MaxHeap.h"
 #include "Tokenizer.h"
 
 #include <algorithm>
-#include <cctype>
-#include <sstream>
-#include <unordered_set>
 
-namespace {
+bool SearchEngine::indexDirectory(const std::string& path) {
+    documents.clear();
+    index = InvertedIndex();
 
-std::string toUpperAscii(const std::string& text) {
-    std::string upper = text;
-    std::transform(
-        upper.begin(),
-        upper.end(),
-        upper.begin(),
-        [](unsigned char c) {
-            return static_cast<char>(std::toupper(c));
-        });
-    return upper;
-}
-
-std::string trimWhitespace(const std::string& text) {
-    std::size_t start = 0;
-    while (start < text.size() &&
-           std::isspace(static_cast<unsigned char>(text[start]))) {
-        ++start;
-    }
-
-    std::size_t end = text.size();
-    while (end > start &&
-           std::isspace(static_cast<unsigned char>(text[end - 1]))) {
-        --end;
-    }
-
-    return text.substr(start, end - start);
-}
-
-} // namespace
-
-SearchEngine::SearchEngine()
-    : ranker(index, documents) {}
-
-void SearchEngine::addDocument(const Document& document) {
-    if (documentIndexById.find(document.id) != documentIndexById.end()) {
-        return;
-    }
-
-    Document copy = document;
-
-    if (copy.wordCount == 0 && !copy.content.empty()) {
-        copy.wordCount = Tokenizer::tokenize(copy.content).size();
-    }
-
-    if (copy.id >= nextDocumentId) {
-        nextDocumentId = copy.id + 1;
-    }
-
-    documentIndexById[copy.id] = documents.size();
-    documents.push_back(copy);
-    index.addDocument(documents.back());
-}
-
-void SearchEngine::indexDirectory(const std::string& directoryPath) {
     DocumentLoader loader;
-    std::vector<Document> loadedDocuments = loader.loadDirectory(directoryPath);
+    documents = loader.loadDirectory(path);
 
-    for (auto& doc : loadedDocuments) {
-        if (documentIndexById.find(doc.id) != documentIndexById.end()) {
-            doc.id = nextDocumentId++;
-        }
-        addDocument(doc);
+    for (const auto& document : documents) {
+        index.addDocument(document);
     }
+
+    return !documents.empty();
 }
 
-bool SearchEngine::isBooleanQuery(const std::string& query) const {
-    std::istringstream stream(query);
-    std::string token;
-
-    while (stream >> token) {
-        std::string upper = toUpperAscii(token);
-        if (upper == "AND" || upper == "OR") {
-            return true;
+const Document* SearchEngine::findDocument(int id) const {
+    for (const auto& document : documents) {
+        if (document.id == id) {
+            return &document;
         }
     }
 
-    return false;
+    return nullptr;
 }
 
-std::string SearchEngine::buildScoringQuery(const std::string& query) const {
-    if (!isBooleanQuery(query)) {
-        return query;
-    }
-
-    std::istringstream stream(query);
-    std::string token;
-    std::string scoringQuery;
-
-    while (stream >> token) {
-        std::string upper = toUpperAscii(token);
-        if (upper == "AND" || upper == "OR") {
-            continue;
-        }
-
-        if (!scoringQuery.empty()) {
-            scoringQuery += ' ';
-        }
-        scoringQuery += token;
-    }
-
-    return scoringQuery;
-}
-
-std::vector<int> SearchEngine::getCandidateDocumentIds(
+std::string SearchEngine::createSnippet(
+    const Document& document,
     const std::string& query) const {
 
-    if (isBooleanQuery(query)) {
-        return QueryProcessor::process(query, index);
+    if (document.content.empty()) {
+        return "";
     }
 
-    std::vector<std::string> terms = Tokenizer::tokenize(query);
-    std::unordered_set<std::string> uniqueTerms;
-    std::unordered_set<int> candidateSet;
+    std::string content = document.content;
+    std::string normalizedContent = Tokenizer::normalize(content);
+    std::string normalizedQuery = Tokenizer::normalize(query);
 
-    for (const auto& term : terms) {
-        if (!uniqueTerms.insert(term).second) {
+    std::size_t position =
+        normalizedContent.find(normalizedQuery);
+
+    if (position == std::string::npos) {
+        position = 0;
+    }
+
+    std::size_t start =
+        position > 40 ? position - 40 : 0;
+
+    std::size_t length =
+        std::min<std::size_t>(160, content.size() - start);
+
+    return content.substr(start, length);
+}
+
+std::vector<SearchResult> SearchEngine::searchWord(
+    const std::string& query) const {
+
+    std::vector<int> ids =
+        QueryProcessor::process(query, index);
+
+    std::vector<SearchResult> results;
+
+    for (int id : ids) {
+        const Document* document = findDocument(id);
+
+        if (!document) {
             continue;
         }
 
-        std::vector<int> matches = index.searchWord(term);
-        for (int docId : matches) {
-            candidateSet.insert(docId);
+        SearchResult result;
+        result.documentId = id;
+        result.fileName = document->fileName;
+        result.filePath = document->filePath;
+        result.snippet = createSnippet(*document, query);
+        result.score = 1.0;
+
+        results.push_back(result);
+    }
+
+    return results;
+}
+
+std::vector<SearchResult> SearchEngine::searchSentence(
+    const std::string& query) const {
+
+    std::vector<SearchResult> results;
+
+    for (const auto& document : documents) {
+        if (PhraseMatcher::search(document.content, query) >= 0) {
+            SearchResult result;
+            result.documentId = document.id;
+            result.fileName = document.fileName;
+            result.filePath = document.filePath;
+            result.snippet = createSnippet(document, query);
+            result.score = 1.0;
+
+            results.push_back(result);
         }
     }
 
-    std::vector<int> candidates(candidateSet.begin(), candidateSet.end());
-    std::sort(candidates.begin(), candidates.end());
-    return candidates;
+    return results;
 }
 
-std::vector<SearchResult> SearchEngine::rankCandidates(
-    const std::vector<int>& candidateIds,
-    const std::string& scoringQuery,
-    const std::string& snippetQuery,
-    std::size_t topK) const {
+std::vector<SearchResult> SearchEngine::searchFile(
+    const std::string& query,
+    int topK) const {
 
-    if (candidateIds.empty() || topK == 0) {
+    if (topK <= 0) {
         return {};
     }
 
-    MaxHeap maxHeap;
-    std::unordered_set<int> seenIds;
+    Ranker ranker(index, documents);
+    MaxHeap heap;
 
-    for (int docId : candidateIds) {
-        if (!seenIds.insert(docId).second) {
-            continue;
-        }
-
-        auto it = documentIndexById.find(docId);
-        if (it == documentIndexById.end()) {
-            continue;
-        }
-
-        const Document& doc = documents[it->second];
-        double score = ranker.calculateScore(scoringQuery, doc);
+    for (const auto& document : documents) {
+        double score = ranker.calculateScore(query, document);
 
         if (score <= 0.0) {
             continue;
         }
 
         SearchResult result;
-        result.documentId = doc.id;
-        result.fileName = doc.fileName;
-        result.filePath = doc.filePath;
+        result.documentId = document.id;
+        result.fileName = document.fileName;
+        result.filePath = document.filePath;
         result.score = score;
-        result.snippet = SearchResult::generateSnippet(
-            doc.content,
-            snippetQuery
-        );
+        result.snippet = createSnippet(document, query);
 
-        maxHeap.push(result);
+        heap.push(result);
     }
 
-    std::vector<SearchResult> topResults;
-    std::size_t limit = std::min(topK, maxHeap.size());
-    topResults.reserve(limit);
+    std::vector<SearchResult> results;
 
-    while (!maxHeap.empty() && topResults.size() < limit) {
-        topResults.push_back(maxHeap.pop());
+    while (!heap.empty() &&
+           static_cast<int>(results.size()) < topK) {
+        results.push_back(heap.pop());
     }
 
-    return topResults;
-}
-
-std::vector<SearchResult> SearchEngine::search(
-    const std::string& query,
-    std::size_t topK) const {
-
-    if (topK == 0 || documents.empty()) {
-        return {};
-    }
-
-    std::string trimmedQuery = trimWhitespace(query);
-    if (trimmedQuery.empty() || Tokenizer::tokenize(trimmedQuery).empty()) {
-        return {};
-    }
-
-    std::vector<int> candidates = getCandidateDocumentIds(trimmedQuery);
-    if (candidates.empty()) {
-        return {};
-    }
-
-    std::string scoringQuery = buildScoringQuery(trimmedQuery);
-    if (Tokenizer::tokenize(scoringQuery).empty()) {
-        return {};
-    }
-
-    return rankCandidates(candidates, scoringQuery, trimmedQuery, topK);
-}
-
-std::vector<SearchResult> SearchEngine::searchPhrase(
-    const std::string& phrase,
-    std::size_t topK) const {
-
-    if (topK == 0 || documents.empty()) {
-        return {};
-    }
-
-    std::string trimmedPhrase = trimWhitespace(phrase);
-    if (trimmedPhrase.empty() || Tokenizer::tokenize(trimmedPhrase).empty()) {
-        return {};
-    }
-
-    std::vector<int> matchingIds;
-    for (const auto& doc : documents) {
-        if (PhraseMatcher::search(doc.content, trimmedPhrase) != -1) {
-            matchingIds.push_back(doc.id);
-        }
-    }
-
-    return rankCandidates(matchingIds, trimmedPhrase, trimmedPhrase, topK);
+    return results;
 }
 
 std::size_t SearchEngine::getDocumentCount() const {
     return documents.size();
 }
-
