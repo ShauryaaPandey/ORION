@@ -1,0 +1,9 @@
+Dijkstra finds shortest paths in a graph.
+
+Graph algorithms are important in computer science.
+
+Breadth first search explores graph levels.
+
+Depth first search explores graph traversal.
+
+A binary tree is a hierarchical data structure.
