@@ -2,51 +2,96 @@
 
 **C++17 Local Document & Source-Code Search Engine**
 
-ORION is a lightweight, local-first command-line search engine written in C++17. It recursively indexes local text files, source code, and documents, then supports word, boolean, phrase, and ranked Top-K searches without any external database or network dependency.
+ORION is a local-first command-line search engine written in **C++17**. It recursively indexes local source code, text files, and documents, and supports single-word, Boolean (`AND`/`OR`), exact phrase (KMP), and TF-IDF ranked Top-K searches without external databases or network dependencies.
 
 ---
 
 ## Features
 
-- **Word & Boolean Search:** Fast lookup via an `InvertedIndex` with positional postings, supporting `AND` and `OR` queries (`AND` precedence over `OR`).
-- **Sentence / Phrase Search:** Exact case-insensitive phrase matching powered by the Knuth-Morris-Pratt (KMP) algorithm (`PhraseMatcher`).
-- **Multi-Term TF-IDF Ranking:** Scores documents across unique query terms using term frequency and smoothed inverse document frequency (`Ranker`).
-- **Top-K Extraction:** Uses a custom Binary Max Heap (`MaxHeap`) to return the highest-scoring results first.
-- **Contextual Snippets:** Generates readable single-line snippets centered around matched phrases or query terms (`SearchResult`).
-- **Multi-Format Extraction:** Reads native text/code files directly and extracts text from PDF and Word documents via `pdftotext` and LibreOffice (`TextExtractor`, `DocumentLoader`).
+- Recursive directory loading and filtering
+- Multi-format text extraction (native text/code, PDF via Poppler, DOC/DOCX via LibreOffice)
+- Case-insensitive tokenization and normalization
+- Positional Inverted Index for fast word and posting lookups
+- Boolean query engine (`AND` precedence over `OR`)
+- Exact phrase matching via Knuth-Morris-Pratt (KMP)
+- Multi-term TF-IDF relevance ranking with duplicate-term deduplication
+- Custom Binary Max Heap for Top-K result selection
+- Contextual result snippets with full file paths and scores
+
+---
+
+## Technology Stack
+
+- **Language:** C++17
+- **Build & Test:** CMake (`>= 3.16`), CTest
+- **External Tools (optional):** Poppler (`pdftotext`), LibreOffice (`soffice`)
+
+---
+
+## Architecture Overview
+
+1. `DocumentLoader` recursively discovers supported files.
+2. `TextExtractor` reads native text/source files and invokes `pdftotext` / `soffice` for `.pdf` / `.doc` / `.docx`.
+3. `Tokenizer` lowercases and splits text on non-alphanumeric boundaries.
+4. `InvertedIndex` maps normalized terms to document IDs and token positions.
+5. `QueryProcessor` evaluates Boolean `AND`/`OR` queries (`AND` binds tighter than `OR`).
+6. `PhraseMatcher` performs exact KMP substring search.
+7. `Ranker` computes multi-term TF-IDF scores.
+8. `MaxHeap` extracts the Top-K highest-scoring `SearchResult` items.
+9. `SearchEngine` coordinates indexing, querying, ranking, and snippet creation.
+
+---
+
+## Algorithms & Data Structures
+
+| Component | Algorithm / Data Structure | Complexity (per operation) |
+| :--- | :--- | :--- |
+| `InvertedIndex` | Nested `std::unordered_map` + positional `std::vector<int>` | `O(T)` indexing (`T` = total tokens) |
+| `PhraseMatcher` | Knuth-Morris-Pratt (KMP) | `O(N + M)` per document |
+| `Ranker` | Smoothed TF-IDF + `unordered_set` term deduplication | `O(Q)` per document (`Q` = unique query terms) |
+| `MaxHeap` | Array-backed Binary Max Heap | `O(log H)` push / pop |
 
 ---
 
 ## Supported File Formats
 
-- **Text & Source Code:** `.txt`, `.cpp`, `.h`, `.hpp`, `.c`, `.cc`, `.md`
-- **Documents:** `.pdf`, `.doc`, `.docx`
+- **Native Text & Code:** `.txt`, `.c`, `.cc`, `.cpp`, `.h`, `.hpp`, `.md`
+- **Documents:** `.pdf` (Poppler `pdftotext`), `.doc`, `.docx` (LibreOffice `soffice`)
 
 ---
 
-## Prerequisites
+## Installation (Windows)
 
-- **C++17 compiler** (`g++`, `clang++`, or MSVC)
-- **CMake** `>= 3.16`
-- **Optional external tools** (only needed for PDF/DOC/DOCX indexing):
-  - Poppler (`pdftotext` in `PATH`) for `.pdf`
-  - LibreOffice (`soffice` in `PATH`) for `.doc` and `.docx`
+1. Install **Visual Studio 2019+** (with *Desktop development with C++*) and **CMake >= 3.16**.
+2. *(Optional for PDF/Office)* Install **Poppler** and **LibreOffice**, and add `pdftotext.exe` and `soffice.exe` to your system `PATH`.
+3. Verify tools in PowerShell/CMD:
+   ```powershell
+   where.exe pdftotext
+   where.exe soffice
+   ```
 
 ---
 
-## Build & Run
+## Build Instructions
 
-```bash
+```powershell
 cmake -S . -B build
-cmake --build build
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
 ```
 
-Run tests:
-```bash
-ctest --test-dir build --output-on-failure
+*(On Linux/macOS: `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build && ctest --test-dir build --output-on-failure`)*
+
+---
+
+## Usage & Sample Commands
+
+```text
+orion <directory> word <query>
+orion <directory> sentence <phrase>
+orion <directory> file <query> <topK>
 ```
 
-Run searches:
 ```bash
 ./build/orion ./samples word dijkstra
 ./build/orion ./samples word "graph AND dijkstra"
@@ -54,33 +99,36 @@ Run searches:
 ./build/orion ./samples file "graph algorithms" 5
 ```
 
-For full CLI details and examples, see [docs/USAGE.md](docs/USAGE.md).
+---
+
+## Benchmark Results (Release `-O3`, macOS ARM64)
+
+| Dataset (`N` Docs) | Total Tokens | Indexing Time | Indexing Throughput | Ranked `K=10` Avg Latency | Resident Memory |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 17,974 | 8.57 ms | 11,665 docs/s | 0.68 ms | 2.61 MB |
+| 500 | 90,392 | 24.75 ms | 20,203 docs/s | 3.54 ms | 6.11 MB |
+| 1,000 | 178,872 | 49.05 ms | 20,387 docs/s | 6.53 ms | 10.08 MB |
+| 5,000 | 901,798 | 258.79 ms | 19,320 docs/s | 33.80 ms | 38.73 MB |
 
 ---
 
-## Project Structure
+## Automated Testing Results
 
-```text
-ORION/
-├── CMakeLists.txt
-├── include/          # Public headers (Document, Index, Ranker, MaxHeap, SearchEngine, ...)
-├── src/              # C++17 implementations and CLI entry point (main.cpp)
-├── tests/            # Module unit and integration tests
-├── samples/          # Sample files for testing searches
-└── docs/             # Project documentation (USAGE.md, ARCHITECTURE.md, DSA.md, INSTALLATION.md)
-```
+- **CTest Suite:** **8 / 8 passed** (`TokenizerTests`, `DocumentLoaderTests`, `InvertedIndexTests`, `QueryProcessorTests`, `PhraseMatcherTests`, `RankerTests`, `MaxHeapTests`, `SearchEngineTests`) in `4.12 s`.
 
 ---
 
-## Technology Stack
+## Known Limitations
 
-- **Language:** C++17
-- **Build System:** CMake / CTest
-- **Version Control:** Git & GitHub
+- `word` mode requires explicit `AND`/`OR` operators between terms (use `file` mode for natural multi-term queries).
+- Index is in-memory only and rebuilt on each run.
+- `searchFile` scores all documents and computes snippets eagerly before `MaxHeap` Top-K extraction.
+- `findDocument(id)` performs an `O(N)` linear scan in `searchWord`.
 
 ---
 
-## Developers
+## Future Improvements
 
-- **Shauryaa:** Document loading, text extraction, tokenization, inverted index, boolean query processing, KMP phrase matching
-- **codedaily04:** Search result model & snippets, custom Binary Max Heap, TF-IDF ranking, search engine integration
+- Replace `findDocument(id)` linear scan with an `O(1)` `unordered_map<int, size_t>` lookup.
+- Pre-filter `searchFile` candidates via `InvertedIndex` postings and generate snippets lazily for the Top-K results only.
+- Add binary index serialization to disk for instant startup on large repositories.
